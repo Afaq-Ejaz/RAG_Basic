@@ -10,6 +10,15 @@ import requests
 
 load_dotenv()
 
+
+def _run_async(coro):
+    """Run an async coroutine safely, even when an event loop is already running (e.g. inside Streamlit)."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
 st.set_page_config(page_title="RAG Ingest PDF", page_icon="📄", layout="centered")
 
 
@@ -47,7 +56,7 @@ if uploaded is not None:
     with st.spinner("Uploading and triggering ingestion..."):
         path = save_uploaded_pdf(uploaded)
         # Kick off the event and block until the send completes
-        asyncio.run(send_rag_ingest_event(path))
+        _run_async(send_rag_ingest_event(path))
         # Small pause for user feedback continuity
         time.sleep(0.3)
     st.success(f"Triggered ingestion for: {path.name}")
@@ -57,7 +66,7 @@ st.divider()
 st.title("Ask a question about your PDFs")
 
 
-async def send_rag_query_event(question: str, top_k: int) -> None:
+async def send_rag_query_event(question: str, top_k: int) -> str:
     client = get_inngest_client()
     result = await client.send(
         inngest.Event(
@@ -108,18 +117,18 @@ with st.form("rag_query_form"):
     top_k = st.number_input("How many chunks to retrieve", min_value=1, max_value=20, value=5, step=1)
     submitted = st.form_submit_button("Ask")
 
-    if submitted and question.strip():
-        with st.spinner("Sending event and generating answer..."):
-            # Fire-and-forget event to Inngest for observability/workflow
-            event_id = asyncio.run(send_rag_query_event(question.strip(), int(top_k)))
-            # Poll the local Inngest API for the run's output
-            output = wait_for_run_output(event_id)
-            answer = output.get("answer", "")
-            sources = output.get("sources", [])
+if submitted and question.strip():
+    with st.spinner("Sending event and generating answer..."):
+        # Fire-and-forget event to Inngest for observability/workflow
+        event_id = _run_async(send_rag_query_event(question.strip(), top_k))
+        # Poll the local Inngest API for the run's output
+        output = wait_for_run_output(event_id)
+        answer = output.get("answer", "")
+        sources = output.get("sources", [])
 
-        st.subheader("Answer")
-        st.write(answer or "(No answer)")
-        if sources:
-            st.caption("Sources")
-            for s in sources:
-                st.write(f"- {s}")
+    st.subheader("Answer")
+    st.write(answer or "(No answer)")
+    if sources:
+        st.caption("Sources")
+        for s in sources:
+            st.write(f"- {s}")

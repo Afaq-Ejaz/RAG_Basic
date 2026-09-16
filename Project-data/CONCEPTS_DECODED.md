@@ -1,346 +1,630 @@
-# The RAG Codebase Blueprint: Learn to Code, Not Just Copy
+# The Complete RAG Blueprint: Concepts Decoded
 
-> **For the Developer Escaping Tutorial Hell**:  
-> Watching a tutorial video and copying code line-by-line feels like learning, until the video ends and you stare at a blank screen wondering: *"What did I actually build? Why did they use that import? How do these files connect?"*
->
-> This document is designed to give you **true technical intuition**. After reading this, you will understand the mechanics, the vocabulary, the file relationships, and how to write code like this independently.
+> **Welcome curious builder!**  
+> You built this project following a tutorial, and now you want complete mastery over every single line, file, function, and keyword.  
+> This guide is structured with **concise bullet points**, **visual flows**, and **zero fluffy paragraphs**. 
+> Whenever an advanced term appears, you'll find a **clean one-liner definition** right there and in the jargon glossary at the end.
 
 ---
 
 ## 1. The Core Mental Model: What is RAG?
 
-Before touching any code, understand the real-world problem.
-
 ### The "Open-Book Exam" Analogy
-* **Standard LLM (ChatGPT / Gemini without RAG)** = **A Closed-Book Exam.**  
-  The AI relies only on what it memorized during its training cutoff. If you ask it: *"What is written in my private company PDF?"*, it either guesses (hallucinates) or says *"I don't know"*.
-* **RAG (Retrieval-Augmented Generation)** = **An Open-Book Exam.**  
-  When you ask a question, the system:
-  1. Opens your textbook (retrieves relevant pages from your PDF).
-  2. Hands those exact pages to Gemini along with your question.
-  3. Says: *"Answer the question using ONLY these pages."*
+* **Standard AI (ChatGPT / Gemini without RAG)**: A student taking a **closed-book exam**. It only knows what it memorized in training. If you ask about your private PDF, it hallucinates or says *"I don't know"*.
+* **RAG (Retrieval-Augmented Generation)**: A student taking an **open-book exam**.
+  * When you ask a question, the system searches your PDF first.
+  * It pulls out only the relevant paragraphs.
+  * It passes those paragraphs to Gemini and says: *"Answer using ONLY this reference material."*
 
-### The Two Halves of Every RAG System
+> 💡 **RAG (One-Liner)**: A technique that gives an AI fresh, private facts by searching external documents before generating an answer.
+
+---
+
+### The Two Core Pipelines in Your App
 
 ```text
-┌─────────────────────────────────────────────────────────────┐
-│ 1. INGESTION PIPELINE (Offline / Preparation)               │
-│ PDF -> Read Text -> Chop into Chunks -> Convert to Numbers  │
-│ -> Store in Vector Database (Qdrant)                        │
-└─────────────────────────────────────────────────────────────┘
-                               ▲
-                               │ Stores knowledge
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 2. RETRIEVAL & GENERATION PIPELINE (Online / When User Asks)│
-│ User Question -> Convert to Numbers -> Search Vector DB     │
-│ -> Retrieve Best Chunks -> Send to LLM -> Final Answer      │
-└─────────────────────────────────────────────────────────────┘
-```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ 1. INGESTION PIPELINE (Offline / Upload Time)                                │
+│ PDF Upload ──► Extract Text ──► Chunk (Split) ──► Embed (Vectors) ──► Qdrant │
+└─────────────────────────────────────────────────────────────────────────────┘
 
-Your codebase currently implements the **Ingestion Pipeline** and has the types ready for the **Retrieval Pipeline**.
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ 2. QUERY PIPELINE (Online / Question Time)                                  │
+│ Question ──► Embed Question ──► Search Qdrant ──► Get Context ──► Gemini AI │
+│                                                                      │      │
+│ Streamlit UI ◄──────────────── Render Answer & Sources ──────────────┘      │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## 2. The Codebase Anatomy: How the Files Talk to Each Other
+## 2. System Architecture: The 3 Running Servers
 
-Beginners often get confused because tutorials jump between files. Here is the dependency graph showing who imports whom and why:
+To make this app work, you have 3 separate processes communicating together:
 
 ```text
-               ┌──────────────────────┐
-               │   custom_types.py    │ ◄─── Defines the contracts (Pydantic models)
-               └──────────┬───────────┘
-                          │ (used by everyone for clean data shapes)
-         ┌────────────────┼────────────────┐
-         ▼                                 ▼
-┌─────────────────┐               ┌─────────────────┐
-│ data_loader.py  │               │  vector_db.py   │
-│ - Reads PDF     │               │ - Talks to      │
-│ - Chunks text   │               │   Qdrant DB     │
-│ - Calls Gemini  │               │ - Upserts &     │
-│   for vectors   │               │   searches      │
-└────────┬────────┘               └────────┬────────┘
-         │                                 │
-         └────────────────┬────────────────┘
-                          ▼
-                  ┌───────────────┐
-                  │    main.py    │ ◄─── The Conductor / Orchestrator
-                  │ - FastAPI API │      Glues data_loader & vector_db together
-                  │ - Inngest job │      inside safe, retryable steps
-                  └───────────────┘
+  ┌───────────────────────────────────────────────────────────┐
+  │ 1. Streamlit (Frontend Web UI)                            │
+  │    Runs on http://localhost:8501                          │
+  │    - Lets user upload PDF and ask questions               │
+  │    - Fires events to Inngest and polls for the results    │
+  └─────────────────────────────┬─────────────────────────────┘
+                                │ Sends Event / Polls
+                                ▼
+  ┌───────────────────────────────────────────────────────────┐
+  │ 2. Inngest Dev Server (Workflow Engine)                   │
+  │    Runs on http://localhost:8288                          │
+  │    - Manages task queues, retries, and step execution     │
+  │    - Dispatches work to FastAPI worker                    │
+  └─────────────────────────────┬─────────────────────────────┘
+                                │ Calls registered steps
+                                ▼
+  ┌───────────────────────────────────────────────────────────┐
+  │ 3. FastAPI (Backend Worker)                               │
+  │    Runs on http://localhost:8000                          │
+  │    - Executes the actual Python functions step-by-step    │
+  │    - Communicates with Qdrant Vector DB & Google Gemini   │
+  └───────────────────────────────────────────────────────────┘
 ```
 
-### The Rule of Separation of Concerns
-Notice why this is split into 4 files instead of one giant 500-line script:
-1. [custom_types.py](file:///f:/Learn/src/learn/custom_types.py) has **zero dependencies on AI or databases**. It only defines data blueprints.
-2. [data_loader.py](file:///f:/Learn/src/learn/data_loader.py) only cares about **files, text, and embeddings**. It knows nothing about FastAPI or Inngest.
-3. [vector_db.py](file:///f:/Learn/src/learn/vector_db.py) only cares about **storing and querying vectors**. It knows nothing about PDFs.
-4. [main.py](file:///f:/Learn/src/learn/main.py) is the **manager**. It imports the tools from the other 3 files and directs traffic.
+* **Why use Inngest instead of running everything in Streamlit directly?**
+  * Processing a 50-page PDF can take 1-2 minutes.
+  * If done directly in Streamlit, your web browser freezes or times out.
+  * Inngest executes heavy jobs in the background safely with automatic retries if an API fails.
 
 ---
 
-## 3. Demystifying the Imports & Dependencies
+## 3. The Codebase Map: How Files Are Connected
 
-Why did the tutorial author choose these specific libraries in `pyproject.toml`?
+Here is how all 5 source files communicate with each other:
 
-| Library / Import | What it Actually Is | What Problem it Solves for You |
-| :--- | :--- | :--- |
-| `fastapi` | Web server framework | Allows your Python code to receive web requests (`GET`, `POST`) from a frontend or webhook. |
-| `uvicorn` | ASGI web server runner | The engine that actually runs FastAPI on a port (e.g., `localhost:8000`). |
-| `inngest` | Background workflow engine | Prevents crashes. If processing a 100-page PDF takes 2 minutes, Inngest runs it in the background with automatic retries and step checkpoints. |
-| `llama_index.readers.file.PDFReader` | Document parser | Extracts raw text from messy PDF byte streams without you having to parse binary streams. |
-| `llama_index.core.node_parser.SentenceSplitter` | Smart text splitter | Chops huge text into smaller bite-sized paragraphs without cutting words in half mid-sentence. |
-| `google.genai` | Official Google AI SDK | Connects to Google's servers to create embeddings (`gemini-embedding-001`) and run Gemini models. |
-| `qdrant-client` | Vector database client | A database specifically built for searching multi-dimensional vectors (arrays of floating-point numbers). |
-| `pydantic` | Data validation library | Guarantees that data passed between functions has the exact expected fields and types. |
-| `python-dotenv` (`load_dotenv`) | Environment variable loader | Reads your secret API keys from `.env` file into system memory so you don't commit secrets to Git. |
+```text
+                  ┌──────────────────────┐
+                  │   custom_types.py    │ ◄─── Pydantic data blueprints
+                  └──────────┬───────────┘      (Contract used by all files)
+                             │
+            ┌────────────────┼────────────────┐
+            ▼                                 ▼
+   ┌─────────────────┐               ┌─────────────────┐
+   │ data_loader.py  │               │  vector_db.py   │
+   │ - Reads PDF     │               │ - Manages       │
+   │ - Splits chunks │               │   Qdrant DB     │
+   │ - Calls Gemini  │               │ - Upserts &     │
+   │   for vectors   │               │   searches      │
+   └────────┬────────┘               └────────┬────────┘
+            │                                 │
+            └────────────────┬────────────────┘
+                             │ Used by
+                             ▼
+                     ┌───────────────┐
+                     │    main.py    │ ◄─── Backend Orchestrator
+                     │ - FastAPI     │      (Glues data_loader + vector_db
+                     │ - Inngest     │       together into durable steps)
+                     └───────▲───────┘
+                             │ Triggers background jobs & returns results
+                             │
+                     ┌───────┴───────┐
+                     │streamli_app.py│ ◄─── Frontend User Interface
+                     │ - Streamlit   │      (User uploads PDF & asks queries)
+                     └───────────────┘
+```
+
+### Why Separate into 5 Files?
+* [custom_types.py](file:///f:/Learn/src/learn/custom_types.py): Only data schemas. No database or AI code.
+* [data_loader.py](file:///f:/Learn/src/learn/data_loader.py): Only file parsing and embedding math. Knows nothing about APIs or databases.
+* [vector_db.py](file:///f:/Learn/src/learn/vector_db.py): Only Qdrant database queries. Knows nothing about PDFs.
+* [main.py](file:///f:/Learn/src/learn/main.py): The manager. Wires the above 3 files into Inngest workflows and exposes FastAPI.
+* [streamli_app.py](file:///f:/Learn/src/learn/streamli_app.py): The visual screen. Knows how to render buttons, file pickers, and polling.
 
 ---
 
-## 4. Deep Dive: File-by-File Line Breakdown
+## 4. Deep Dive: File-by-File Breakdown
 
 ---
 
-### File 1: [custom_types.py](file:///f:/Learn/src/learn/custom_types.py) — The Blueprints
+### File 1: [custom_types.py](file:///f:/Learn/src/learn/custom_types.py) — The Data Blueprints
 
-#### Why do professional devs write this file first?
-In amateur code, functions pass random dictionaries around: `{"data": [...]}`. If someone renames `"data"` to `"chunks"`, the whole app breaks silently with a `KeyError` 20 minutes into execution.  
-`Pydantic` models act as **strict contracts**. If data doesn't match the blueprint, Python raises an immediate, helpful error.
+#### What is this file for?
+* Defines strict schemas (contracts) for the data passed between functions.
+* Uses **Pydantic** to validate that fields exist and are of the right type.
+
+> 💡 **Pydantic (One-Liner)**: A Python library that enforces data types and automatically catches missing or incorrect values.
+
+#### Code & Explanation:
 
 ```python
 import pydantic 
 
 class RAGChunkAndSrc(pydantic.BaseModel):
-    chunks: list[str]            # The text fragments chopped from the PDF
-    source_id: str | None = None # The filename or PDF title (optional)
-
-class RAGUpsertResult(pydantic.BaseModel):
-    ingested: int                # Count of how many vector chunks were saved
-
-class RAGSearchResult(pydantic.BaseModel):
-    context: list[str]           # Matching text chunks found in the database
-    source: list[str]            # Filenames where those chunks came from
-
-class RAGQueryResult(pydantic.BaseModel):
-    answer: str                  # The final generated answer for the user
-    sources: list[str]           # Citations ("found in Page 3 of report.pdf")
-    num_context: int             # How many text fragments were used to form the answer
+    chunks: list[str]
+    source_id: str | None = None
 ```
+* **Role**: Output of the PDF chunking step.
+* `chunks`: A list of strings containing the chopped-up paragraphs from the PDF.
+* `source_id`: Name of the file or PDF path (e.g., `"invoice.pdf"`). `str | None = None` means optional.
 
-* **Mental Model**: Think of these like standardized shipping containers. No matter what truck or boat carries the data, the container shape is guaranteed.
+```python
+class RAGUpsertResult(pydantic.BaseModel):
+    ingested: int
+```
+* **Role**: Output of the database upload step.
+* `ingested`: An integer count of how many vectors were saved to Qdrant (e.g., `14`).
+
+```python
+class RAGSearchResult(pydantic.BaseModel):
+    context: list[str]
+    source: list[str]
+```
+* **Role**: Output of searching Qdrant with a user question.
+* `context`: The text paragraphs retrieved from Qdrant that closely match the question.
+* `source`: The names of the PDF files where those paragraphs came from.
+
+```python
+class RAGQueryResult(pydantic.BaseModel):
+    answer: str
+    sources: list[str]
+    num_context: int
+```
+* **Role**: The final structured response returned to the user.
+* `answer`: The text generated by Gemini.
+* `sources`: Citation list of documents referenced.
+* `num_context`: How many text chunks were sent to Gemini to produce the answer.
 
 ---
 
-### File 2: [data_loader.py](file:///f:/Learn/src/learn/data_loader.py) — The Raw Material Factory
+### File 2: [data_loader.py](file:///f:/Learn/src/learn/data_loader.py) — The PDF & Embedding Factory
 
-This file does two distinct jobs:
-1. **Load and Chunk** the PDF.
-2. **Convert Chunked Text into Embeddings** (numbers).
+#### What is this file for?
+1. Reads PDF files and cuts them into smaller text chunks.
+2. Converts raw text strings into lists of numbers (called **embeddings**).
 
-#### Concept A: Why do we "Chunk" text?
-LLMs and embedding models have input limits. If you feed an entire 200-page book into an embedding model:
-- The meaning gets watered down into a bland generic summary.
-- You waste money and memory.
-- When searching later, the database can't point you to the exact paragraph you need.
+> 💡 **Embedding (One-Liner)**: A list of numbers representing the underlying meaning and concepts of a piece of text.  
+> 💡 **Vector (One-Liner)**: An array of decimal numbers used as coordinates in multi-dimensional space.
 
-#### Concept B: What is `chunk_size=1000` and `chunk_overlap=200`?
+#### Global Setup & Constants:
 ```python
+load_dotenv()
+client = genai.Client()
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIM = 3072
 splitter = SentenceSplitter(chunk_size=1000, chunk_overlap=200)
 ```
-* `chunk_size=1000`: Target approximately 1,000 characters per text slice.
-* `chunk_overlap=200`: Each chunk copies the last 200 characters of the previous chunk!
-* **Why overlap?** Imagine a crucial sentence starts at character 990 and finishes at character 1020. If you slice cleanly at 1000, you slice the sentence in half and destroy its meaning. Overlap preserves context across boundaries.
+* `load_dotenv()`: Reads `GEMINI_API_KEY` from your local `.env` file into system memory.
+* `genai.Client()`: Google's official Gemini API client.
+* `EMBED_MODEL`: Google's model designed specifically to convert text into embeddings.
+* `EMBED_DIM = 3072`: The size of the output coordinate list (3,072 numbers per text chunk).
+* `chunk_size=1000`: Target ~1,000 characters per text chunk.
+* `chunk_overlap=200`: Each chunk duplicates the last 200 characters of the previous chunk.
+  * **Why overlap?** To prevent cutting a crucial sentence in half. Overlap ensures continuous context across slice boundaries.
 
-#### Concept C: What on Earth is an "Embedding"?
-Look at line 25:
+#### Function 1: `load_and_chunk_pdf(path: str)`
 ```python
-def embedd_text(text: list[str]) -> list[list[float]]:
-```
-* **The Non-Tech Picture**: Imagine a 3D globe. "King" sits at latitude 10, longitude 20, altitude 5. "Queen" sits right next to it at 10, 20, 6. "Bicycle" sits on the other side of the planet.
-* **The Tech Reality**: Google's `gemini-embedding-001` model takes a sentence and turns it into a list of **3,072 decimal numbers** (a 3,072-dimensional vector coordinate). 
-* Sentences with similar meanings have coordinates close together in 3,072-dimensional space, even if they use completely different words!
-  * *"The puppy was playful"* and *"The young dog had lots of energy"* produce nearly identical coordinates!
-
-#### Line-by-Line Code Breakdown:
-```python
-# 1. Initialize the Google GenAI client
-client = genai.Client() # Reads GEMINI_API_KEY from your environment automatically
-EMBED_MODEL = "gemini-embedding-001"
-EMBED_DIM = 3072  # Dimension size of the coordinate list
-
-# 2. Extract and slice
 def load_and_chunk_pdf(path: str):
-    docs = PDFReader().load_data(file=Path(path)) # Reads raw PDF pages
-    texts = [d.text for d in docs if getattr(d, "text", None)] # Filters empty pages
+    docs = PDFReader().load_data(file=Path(path))
+    texts = [d.text for d in docs if getattr(d, "text", None)]
     chunks = []
     for t in texts:
-        chunks.extend(splitter.split_text(t)) # Chops text with overlap
+        chunks.extend(splitter.split_text(t))
     return chunks
+```
+* **What happens step-by-step**:
+  1. `PDFReader().load_data()`: Opens the PDF file and extracts text page by page.
+  2. `[d.text for d in docs if getattr(d, "text", None)]`: Filters out empty pages or image-only pages.
+  3. `splitter.split_text(t)`: Cuts the page text into ~1000 character chunks respecting sentence boundaries.
+  4. `chunks.extend(...)`: Gathers all chunks into a single list of strings and returns it.
 
-# 3. Request embeddings from Google
+#### Function 2: `embedd_text(text: list[str]) -> list[list[float]]`
+```python
 def embedd_text(text: list[str]) -> list[list[float]]:
     response = client.models.embed_content(
         model=EMBED_MODEL,
         contents=text,
         config=EmbedContentConfig(
-            task_type="RETRIEVAL_DOCUMENT", # Tells Gemini: "These are documents being saved for search"
+            task_type="RETRIEVAL_DOCUMENT",
             output_dimensionality=EMBED_DIM,
         ),
     )
-    # Extract values: returns a list of 3,072-number floats for each chunk
+    if response.embeddings is None:
+        raise ValueError("Gemini returned no embeddings")
+
     embeddings = []
     for item in response.embeddings:
+        if item.values is None:
+            raise ValueError("Gemini returned an empty embedding for one input")
         embeddings.append(item.values)
     return embeddings
 ```
+* **What happens step-by-step**:
+  1. Calls Google Gemini `embed_content` API.
+  2. `task_type="RETRIEVAL_DOCUMENT"`: Tells Gemini that these texts will be indexed in a database for searching later.
+  3. Safety checks: If Gemini fails or returns empty data, it raises a clear `ValueError`.
+  4. Extracts `item.values` for each chunk, returning a list of 3,072-number floats (e.g., `[[0.012, -0.045, ...], [...]]`).
 
 ---
 
 ### File 3: [vector_db.py](file:///f:/Learn/src/learn/vector_db.py) — The Semantic Memory
 
-#### Why can't we just use SQL (`SELECT * FROM table WHERE text LIKE '%keyword%'`)?
-* Keyword search fails if the user searches for *"canine"* when the document says *"dog"*.
-* Vector databases search by **meaning (geometry)**, not exact letters.
+#### What is this file for?
+* Manages **Qdrant**, the vector database.
+* Stores chunks and their 3,072-dimensional vectors.
+* Performs **similarity searches** when a user asks a question.
 
-#### What is Qdrant?
-Qdrant is an open-source vector search engine. It stores points. Each point contains:
-1. `id`: Unique identifier (UUID or integer).
-2. `vector`: The 3,072 floats created by Gemini.
-3. `payload`: The original text snippet + source metadata (filename, page).
+> 💡 **Vector Database (One-Liner)**: A database optimized for storing vectors and finding which ones have the most similar coordinates.  
+> 💡 **Cosine Distance (One-Liner)**: A mathematical measure of the angle between two vectors (closer angle = closer meaning).  
+> 💡 **Upsert (One-Liner)**: "Update + Insert" — updates an item if its ID already exists, or inserts it if it's new.
 
-#### What is `Distance.COSINE`?
-Cosine distance measures the **angle** between two vectors in multi-dimensional space:
-- Angle = 0° (Cosine = 1.0) -> Identical meaning.
-- Angle = 90° (Cosine = 0.0) -> Completely unrelated topics.
+#### Class: `QdrantStorage`
 
-#### Line-by-Line Code Breakdown:
+#### 1. Constructor: `__init__`
 ```python
 class QdrantStorage:
     def __init__(self, url: str = "http://localhost:6333", collection="docs", dim=3072):
         self.client = QdrantClient(url=url, timeout=30)
         self.collection = collection
-        # Check if the folder/collection exists; if not, create it with 3072-dim Cosine space
         if not self.client.collection_exists(self.collection):
             self.client.create_collection(
                 collection_name=self.collection,
                 vectors_config=VectorParams(size=dim, distance=Distance.COSINE)
             )
-
-    def upsert(self, ids, vectors, payloads):
-        # Package raw lists into Qdrant PointStructs
-        points = [
-            PointStruct(id=ids[i], vector=vectors[i], payload=payloads[i]) 
-            for i in range(len(ids))
-        ]
-        # "Upsert" = Update if ID exists, Insert if it is new
-        self.client.upsert(self.collection, points=points)
-
-    def search(self, query_vector, top_k: int = 5):
-        # Finds the 5 closest vectors to the user query's coordinate
-        results = self.client.query_points(
-            collection_name=self.collection,
-            query=query_vector,
-            limit=top_k
-        ).points
-
-        contexts = []
-        sources = set()
-
-        for r in results:
-            payload = getattr(r, "payload", None) or {}
-            text = payload.get("text", "")
-            source = payload.get("source", "")
-            if text:
-                contexts.append(text)
-                sources.add(source)
-
-        return {"contexts": contexts, "sources": sources}
 ```
+* Connects to Qdrant at `http://localhost:6333`.
+* `self.collection = "docs"`: The name of the table/container inside Qdrant.
+* Checks if `"docs"` exists; if not, creates it with 3,072 dimensions and `Distance.COSINE`.
 
----
-
-### File 4: [main.py](file:///f:/Learn/src/learn/main.py) — The Orchestrator
-
-This file brings all the individual pieces together into a production-grade workflow.
-
-#### The Big Concepts in `main.py`:
-1. **`app = FastAPI()`**: The web server interface.
-2. **`inngest_client = inngest.Inngest(...)`**: Connects to the Inngest workflow engine.
-3. **`@inngest_client.create_function`**: Registers an asynchronous background job that wakes up whenever event `"rag/ingest_pdf"` is fired.
-4. **`ctx.step.run`**: Defines checkpoints:
-   - Step 1: `"load-and-chunk"`
-   - Step 2: `"embed-and-upsert"`
-
-#### What the code in `main.py` is doing and what needs to be filled in:
-Currently, the function in `main.py` looks like this:
+#### 2. Method: `upsert(ids, vectors, payloads)`
 ```python
+def upsert(self, ids, vectors, payloads):
+    points = [PointStruct(id=ids[i], vector=vectors[i], payload=payloads[i]) for i in range(len(ids))]
+    self.client.upsert(self.collection, points=points)
+```
+* **What is a `PointStruct`?** A single row in Qdrant consisting of:
+  * `id`: Unique identifier for the chunk.
+  * `vector`: The 3,072 float coordinates.
+  * `payload`: Extra metadata (the original plain text and the source file name).
+* `self.client.upsert(...)`: Saves all points into the collection.
+
+#### 3. Method: `search(query_vector, top_k: int = 5)`
+```python
+def search(self, query_vector, top_k: int = 5):
+    results = self.client.query_points(
+        collection_name=self.collection,
+        query=query_vector,
+        limit=top_k
+    ).points
+
+    contexts = []
+    sources = set()
+
+    for r in results:
+        payload = getattr(r, "payload", None) or {}
+        text = payload.get("text", "")
+        source = payload.get("source", "")
+        if text:
+            contexts.append(text)
+            sources.add(source)
+
+    return {"contexts": contexts, "sources": sources}
+```
+* **What happens step-by-step**:
+  1. `query_points(...)`: Compares `query_vector` with all stored vectors using Cosine similarity.
+  2. `top_k=5`: Grabs the top 5 most similar chunks.
+  3. Notice the `.points` accessor: In newer Qdrant client versions (v1.10+), `query_points` returns an object with a `.points` list (fixing earlier errors with deprecated `.search`).
+  4. Loops through the results, extracting the matching text and unique source names.
+  5. Returns a dictionary: `{"contexts": [...], "sources": {...}}`.
+
+---
+
+### File 4: [main.py](file:///f:/Learn/src/learn/main.py) — The Durable Brain & Orchestrator
+
+#### What is this file for?
+* The conductor of the entire orchestra.
+* Defines the **FastAPI** web server.
+* Implements **Inngest durable functions** for both Ingestion and Querying.
+
+> 💡 **Durable Execution (One-Liner)**: A workflow system where code pauses at checkpoints; if a crash occurs, it resumes from the last successful step instead of restarting from scratch.  
+> 💡 **Asynchronous / async / await (One-Liner)**: A way to let Python perform long tasks (like API calls) without blocking the entire program from doing other work.
+
+#### Setup & Inngest Client:
+```python
+load_dotenv()
+
+inngest_client = inngest.Inngest(
+    app_id="rag_app",
+    logger=logging.getLogger("uvicorn"),
+    is_production=False,
+    serializer=inngest.PydanticSerializer()
+)
+```
+* `app_id="rag_app"`: Unique name for your application inside Inngest dashboard.
+* `serializer=inngest.PydanticSerializer()`: Teaches Inngest how to save and load your Pydantic models between execution steps.
+
+---
+
+#### Inngest Function 1: `rag_agent_pdf` (Ingestion Workflow)
+```python
+@inngest_client.create_function(
+    fn_id="RAG: Ingest app",
+    trigger=inngest.TriggerEvent(event="rag/ingest_pdf"),
+)
 async def rag_agent_pdf(ctx: inngest.Context):
-    def _load(ctx: inngest.Context) -> RAGChunkAndSrc:
-        # TODO: Get PDF file path from event (ctx.event.data["pdf_path"])
-        # Call load_and_chunk_pdf(pdf_path) from data_loader.py
-        # Return RAGChunkAndSrc(chunks=chunks, source_id=pdf_path)
-        pass
+```
+* Wakes up whenever an event named `"rag/ingest_pdf"` arrives.
 
-    def _upsert(chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
-        # TODO: Call embedd_text(chunks_and_src.chunks) from data_loader.py
-        # Generate IDs (using uuid) and payloads ({"text": chunk, "source": source_id})
-        # Call QdrantStorage().upsert(ids, vectors, payloads)
-        # Return RAGUpsertResult(ingested=len(vectors))
-        pass
+##### Inside Step 1: `_load`
+```python
+def _load(ctx: inngest.Context) -> RAGChunkAndSrc:
+    pdf_path = ctx.event.data["pdf_path"]
+    source_id = ctx.event.data.get("source_id", pdf_path)
+    chunks = load_and_chunk_pdf(pdf_path)
+    return RAGChunkAndSrc(chunks=chunks, source_id=source_id)
+```
+* Reads the PDF path from the event payload.
+* Calls `load_and_chunk_pdf` from `data_loader.py`.
+* Returns `RAGChunkAndSrc`.
 
-    # Step 1: Executes _load with automatic retry & checkpoint
-    chunks_and_src = await ctx.step.run("load-and-chunk", lambda: _load(ctx), output_type=RAGChunkAndSrc)
-    
-    # Step 2: Takes output of Step 1 and runs _upsert with automatic retry & checkpoint
-    ingested = await ctx.step.run("embed-and-upsert", lambda: _upsert(chunks_and_src), output_type=RAGUpsertResult) 
-    
-    return ingested.model_dump()
+##### Inside Step 2: `_upsert`
+```python
+def _upsert(chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
+    chunks = chunks_and_src.chunks
+    source_id = chunks_and_src.source_id
+    vecs = embedd_text(chunks)
+    ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, name=f"{source_id}: {i}")) for i in range(len(chunks))]
+    payloads = [{"source": source_id, "text": chunks[i]} for i in range(len(chunks))]
+    QdrantStorage().upsert(ids, vecs, payloads)
+    return RAGUpsertResult(ingested=len(chunks))
+```
+* Embeds all chunks using `embedd_text`.
+* **Why `uuid.uuid5`?**
+  * `uuid5` generates a **deterministic** ID based on the file name and index (e.g., `"report.pdf: 0"`).
+  * If you re-upload the same PDF, it generates the exact same IDs and overwrites the old vectors instead of creating messy duplicates!
+* Uploads everything into Qdrant.
+
+##### Step Orchestration:
+```python
+chunks_and_src = await ctx.step.run("load-and-chunk", lambda: _load(ctx), output_type=RAGChunkAndSrc)
+ingested = await ctx.step.run("embed-and-upsert", lambda: _upsert(chunks_and_src), output_type=RAGUpsertResult) 
+return ingested.model_dump()
+```
+* `ctx.step.run`: Executes each step as an isolated checkpoint. If step 2 fails, step 1 is never re-run!
+* `ingested.model_dump()`: Converts the Pydantic model into a standard Python dictionary for Inngest.
+
+---
+
+#### Inngest Function 2: `rag_query_pdf_ai` (Query & Answer Workflow)
+```python
+@inngest_client.create_function(
+    fn_id="RAG: Query PDF",
+    trigger=inngest.TriggerEvent(event="rag/query_pdf_ai")
+)
+async def rag_query_pdf_ai(ctx: inngest.Context):
+```
+* Wakes up when user asks a question via event `"rag/query_pdf_ai"`.
+
+##### Step 1: `embed-and-search`
+```python
+def _search(question: str, top_k: int = 5):
+    query_vec = embedd_text([question])[0]
+    store = QdrantStorage()
+    found = store.search(query_vec, top_k)
+    return RAGSearchResult(context=found["contexts"], source=found["sources"])
+
+question = ctx.event.data["question"]
+top_k = ctx.event.data.get("top_k", 5)
+
+found = await ctx.step.run("embed-and-search", lambda: _search(question, top_k), output_type=RAGSearchResult)
+```
+* Converts the question into a 3,072-dimensional vector.
+* Queries Qdrant to find the top 5 most relevant paragraphs from the ingested PDFs.
+
+##### Step 2: Prompt Assembly & Gemini Generation
+```python
+context_block = "\n\n".join(f"- {c}" for c in found.context)
+user_content = (
+    "Use the following context to answer the question.\n\n"
+    f"Context:\n{context_block}\n\n"
+    f"Question: {question}\n"
+    "Answer concisely using the context above."
+)
+
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY")) 
+
+async def call_gemini():
+    response = await client.aio.models.generate_content(
+        model="gemini-3.6-flash",
+        contents=[
+            {"role": "user", "parts": [{"text": user_content}]}
+        ], 
+        config={
+            "max_output_tokens": 1024,
+            "temperature": 0.2,
+            "system_instruction": "You answer questions using only the provided context."
+        }
+    )
+    return response.text
+
+res = await ctx.step.run("llm-answer", call_gemini)
+```
+* **Prompt Assembly**: Formats the retrieved text snippets cleanly into a single context block.
+* `client.aio.models.generate_content`: Uses Gemini's asynchronous API client (`aio`) for non-blocking performance.
+* `model="gemini-3.6-flash"`: Fast, accurate generative AI model.
+* `temperature: 0.2`: Keeps randomness low so the model stays strictly factual to the provided PDF text.
+* `system_instruction`: Tells the AI to refuse outside knowledge and only use the context.
+* Returns:
+```python
+return {
+    "answer": res.strip(), 
+    "sources": found.source, 
+    "num_contexts": len(found.context)
+}
 ```
 
-* Notice how clean this is: `chunks_and_src` (from Step 1) feeds directly into `_upsert` (Step 2).
-* If Step 2 fails, Step 1 never re-runs. That is the beauty of **Durable Execution**.
+##### FastAPI Integration:
+```python
+app = FastAPI()
+inngest.fast_api.serve(app, inngest_client, [rag_agent_pdf, rag_query_pdf_ai])
+```
+* Exposes your Inngest functions through a FastAPI web route so the Inngest runner can communicate with them.
 
 ---
 
-## 5. End-to-End Walkthrough: Follow a Single Sentence
+### File 5: [streamli_app.py](file:///f:/Learn/src/learn/streamli_app.py) — The User Interface
 
-Let's trace what happens to a single sentence from start to finish:
+#### What is this file for?
+* The visual dashboard running in your browser.
+* Allows uploading PDF files.
+* Allows submitting questions and displays the AI's answer with citations.
 
-1. **You have a PDF file**: `invoice.pdf` contains: *"Total amount due is $500 payable by October 1st."*
-2. **Trigger**: An event is emitted to Inngest:
-   `{"name": "rag/ingest_pdf", "data": {"pdf_path": "./invoice.pdf"}}`
-3. **Step 1 (`_load`)**:
-   - `PDFReader` reads `invoice.pdf`.
-   - `SentenceSplitter` outputs a list of strings: `["Total amount due is $500 payable by October 1st.", ...]`.
-   - Packaged into `RAGChunkAndSrc(chunks=[...], source_id="invoice.pdf")`.
-4. **Step 2 (`_upsert`)**:
-   - Sent to Google GenAI -> returned as `[0.0123, -0.0452, ..., 0.0891]` (3,072 numbers).
-   - Wrapped into a `PointStruct(id="uuid-1", vector=[...], payload={"text": "Total amount due is $500...", "source": "invoice.pdf"})`.
-   - Saved into Qdrant vector database collection `"docs"`.
-5. **Retrieval (Later, when asking questions)**:
-   - User asks: *"How much do I owe and when is the deadline?"*
-   - Query is embedded into 3,072 numbers.
-   - Qdrant compares angles (`Distance.COSINE`) and finds `uuid-1` has a 94% similarity match!
-   - Returns the payload text: *"Total amount due is $500 payable by October 1st."*
-   - Sent to Gemini: *"Based on this text, how much do I owe?"* -> Gemini answers: *"You owe $500 by October 1st."*
+> 💡 **Streamlit (One-Liner)**: A Python library that turns scripts into interactive web pages with buttons, inputs, and charts.  
+> 💡 **Polling (One-Liner)**: Repeatedly checking an API at intervals (e.g., every 0.5s) until a background task has finished.
+
+#### 1. Page Config & Inngest Client Caching
+```python
+st.set_page_config(page_title="RAG Ingest PDF", page_icon="📄", layout="centered")
+
+@st.cache_resource
+def get_inngest_client() -> inngest.Inngest:
+    return inngest.Inngest(app_id="rag_app", is_production=False)
+```
+* `@st.cache_resource`: Prevents recreating the Inngest client every time the user clicks a button or types a letter. It reuses one global instance.
+
+#### 2. PDF Upload & Triggering Ingestion
+```python
+def save_uploaded_pdf(file) -> Path:
+    uploads_dir = Path("uploads")
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    file_path = uploads_dir / file.name
+    file_bytes = file.getbuffer()
+    file_path.write_bytes(file_bytes)
+    return file_path
+
+async def send_rag_ingest_event(pdf_path: Path) -> None:
+    client = get_inngest_client()
+    await client.send(
+        inngest.Event(
+            name="rag/ingest_pdf",
+            data={
+                "pdf_path": str(pdf_path.resolve()),
+                "source_id": pdf_path.name,
+            },
+        )
+    )
+```
+* Saves uploaded files to a local `uploads/` folder.
+* Sends the `rag/ingest_pdf` event to Inngest.
+* Inngest picks up this event and runs `rag_agent_pdf` in `main.py` in the background.
+
+#### 3. The Polling Logic: How Streamlit gets the Answer
+Because `main.py` runs tasks in the background via Inngest, how does Streamlit know when the answer is ready?
+Streamlit **polls** the local Inngest API!
+
+```python
+def _inngest_api_base() -> str:
+    return os.getenv("INNGEST_API_BASE", "http://127.0.0.1:8288/v1")
+
+def fetch_runs(event_id: str) -> list[dict]:
+    url = f"{_inngest_api_base()}/events/{event_id}/runs"
+    resp = requests.get(url)
+    resp.raise_for_status()
+    data = resp.json()
+    return data.get("data", [])
+
+def wait_for_run_output(event_id: str, timeout_s: float = 120.0, poll_interval_s: float = 0.5) -> dict:
+    start = time.time()
+    last_status = None
+    while True:
+        runs = fetch_runs(event_id)
+        if runs:
+            run = runs[0]
+            status = run.get("status")
+            last_status = status or last_status
+            if status in ("Completed", "Succeeded", "Success", "Finished"):
+                return run.get("output") or {}
+            if status in ("Failed", "Cancelled"):
+                raise RuntimeError(f"Function run {status}")
+        if time.time() - start > timeout_s:
+            raise TimeoutError(f"Timed out waiting for run output")
+        time.sleep(poll_interval_s)
+```
+* `send_rag_query_event`: Sends event `"rag/query_pdf_ai"` and receives a unique `event_id`.
+* `wait_for_run_output`: A loop that asks Inngest every `0.5` seconds: *"Is event_id finished yet?"*
+* Once `status == "Completed"`, it extracts the generated `answer` and `sources`.
+
+#### 4. The Form & Displaying Results
+```python
+with st.form("rag_query_form"):
+    question = st.text_input("Your question")
+    top_k = st.number_input("How many chunks to retrieve", min_value=1, max_value=20, value=5, step=1)
+    submitted = st.form_submit_button("Ask")
+
+    if submitted and question.strip():
+        with st.spinner("Sending event and generating answer..."):
+            event_id = asyncio.run(send_rag_query_event(question.strip(), int(top_k)))
+            output = wait_for_run_output(event_id)
+            answer = output.get("answer", "")
+            sources = output.get("sources", [])
+
+        st.subheader("Answer")
+        st.write(answer or "(No answer)")
+        if sources:
+            st.caption("Sources")
+            for s in sources:
+                st.write(f"- {s}")
+```
+* `st.form`: Batches the input so the app only submits when the user presses the **"Ask"** button.
+* `st.spinner`: Shows a friendly loading spinner while waiting for Inngest and Gemini.
+* Renders the answer and source citations cleanly.
 
 ---
 
-## 6. The Independent Coder's Mental Toolkit
+## 5. The "Jargon Decoder": Tech Words in One Line
 
-When building any backend or AI app on your own, **never write code top to bottom blindly**. Follow this 4-step framework:
+| Term | One-Liner Definition |
+| :--- | :--- |
+| **RAG** | Retrieval-Augmented Generation: Giving an AI private reference notes before asking it to answer. |
+| **Chunking** | Slicing large text into smaller, manageable paragraphs. |
+| **Chunk Overlap** | Duplicating boundary words between slices so sentences aren't split in half. |
+| **Vector** | An array of decimal numbers representing a position in multi-dimensional space. |
+| **Embedding** | Converting words or sentences into vectors that capture their semantic meaning. |
+| **Dimensionality (3072)** | The number of coordinates used to represent the meaning of a text slice in Google's model. |
+| **Vector Database** | A specialized database designed to store vectors and search for nearest neighbors. |
+| **Qdrant** | A high-performance, open-source vector search engine. |
+| **Cosine Distance** | A formula measuring the directional angle between two vectors to see how related they are. |
+| **Upsert** | An operation that inserts a record if new, or updates it if it already exists. |
+| **Payload** | The original text and metadata attached to a vector inside Qdrant. |
+| **Top-K** | The number of most-relevant matching results to retrieve (e.g., top 5). |
+| **UUID / UUID5** | Universally Unique Identifier: UUID5 is deterministic, producing identical IDs from the same text name. |
+| **Pydantic** | A Python data validation library that enforces correct types and fields. |
+| **Durable Execution** | A workflow paradigm where steps are saved as checkpoints, allowing recovery after failures. |
+| **Inngest** | An event-driven background job platform that handles retries, queues, and multi-step tasks. |
+| **FastAPI** | A high-speed, modern Python web framework used for building APIs. |
+| **Streamlit** | A rapid Python framework for building interactive web frontends without writing HTML/JS. |
+| **Async / Await** | Python keywords allowing code to pause for slow tasks (like network I/O) without freezing the app. |
+| **Polling** | Checking an API on a repeating timer to see if a long-running background task has completed. |
+| **Temperature** | A setting controlling LLM creativity: lower (0.2) means strictly factual; higher (0.8) means creative. |
+| **System Instruction** | High-priority rules given to an LLM guiding its persona, tone, and constraints. |
+| **Hallucination** | When an LLM confidently produces false or made-up information. |
 
-### Step 1: Draw the Data on Paper (Types First)
-Before writing logic, ask: *"What data goes into this system, and what shape does it take?"*
-Define your Pydantic classes first. That sets the target.
+---
 
-### Step 2: Build Small, Independent "Pure" Helpers
-Write functions that do one simple thing and test them in isolation:
-- Does `load_and_chunk_pdf("test.pdf")` print a list of strings? Test it with a 1-line script.
-- Does `embedd_text(["hello"])` return 3,072 numbers? Test it with a 1-line script.
+## 6. How to Run the Entire Project
 
-### Step 3: Wrap External Services in Classes
-Don't sprinkle database code all over your app. Put it in a wrapper class (like `QdrantStorage`). That way, if you ever switch from Qdrant to Pinecone or ChromaDB, you only modify **one file** (`vector_db.py`), not your entire codebase!
+Open **3 separate terminals** in your project directory:
 
-### Step 4: Wire with Orchestrators & APIs
-Once your building blocks are tested and working, import them into `main.py` and hook them up to FastAPI routes or Inngest events.
+### Terminal 1: Inngest Dev Server (Task Manager)
+```bash
+npx inngest-cli@latest dev
+```
+* Opens the Inngest management dashboard at `http://localhost:8288`.
+
+### Terminal 2: FastAPI Backend (Worker)
+```bash
+uv run uvicorn learn.main:app --reload --port 8000
+```
+* Starts the backend server that listens for Inngest function executions.
+
+### Terminal 3: Streamlit Frontend (Web UI)
+```bash
+uv run streamlit run src/learn/streamli_app.py
+```
+* Opens your browser at `http://localhost:8501`.
+* Upload a PDF, ask any question, and watch the entire pipeline run!

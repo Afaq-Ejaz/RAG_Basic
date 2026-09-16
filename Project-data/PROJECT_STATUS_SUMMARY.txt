@@ -26,11 +26,11 @@ CURRENT STATUS
 [x] Qdrant storage client (collection init, batch upsert, query_points search)
 [x] Pydantic models for step boundaries & payloads
 [x] Inngest job setup with step declarations (`load-and-chunk`, `embed-and-upsert`)
-[ ] Implementation inside `_load` and `_upsert` in `main.py` (wiring existing components)
-[ ] Query / retrieval endpoint + LLM generation step (context -> answer)
-[ ] Frontend / chat interface (Streamlit listed in dependencies)
+[x] Implementation inside `_load` and `_upsert` in `main.py`
+[x] Query / retrieval endpoint + LLM generation step (context -> answer)
+[x] Frontend web interface (Streamlit UI with file upload and query form)
 
-NEXT ACTIONS
-1. Implement `_load` and `_upsert` handlers in `main.py` using `data_loader` and `vector_db`.
-2. Add search + generation flow to produce `RAGQueryResult`.
-3. Verify end-to-end ingestion via Inngest dev server (`npx inngest-cli@latest dev`).
+HOW TO RUN
+1. Inngest:   npx inngest-cli@latest dev
+2. Backend:   uv run uvicorn learn.main:app --reload --port 8000
+3. Frontend:  uv run streamlit run src/learn/streamli_app.py

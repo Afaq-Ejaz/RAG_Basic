@@ -76,14 +76,9 @@ Learn/
 
 ---
 
-## 4. Current State & Implementation Gaps
-
-- **Ready**:
-  - `data_loader.py` can load, chunk, and embed documents.
-  - `vector_db.py` can initialize collections, upsert vectors, and execute similarity queries.
-  - `custom_types.py` specifies all data contracts.
-  - `main.py` has the Inngest function structure and step layout.
-- **In Progress**:
-  - Implement the internal `_load` and `_upsert` logic in `main.py` using `data_loader` and `vector_db`.
-  - Add query/search handler to feed retrieved context into Gemini for question answering (`RAGQueryResult`).
-  - Add API trigger endpoints or UI (Streamlit).
+- **Completed & Operational**:
+  - `data_loader.py` parses PDFs, chunks text using `SentenceSplitter` (1000/200), and creates 3072d Gemini embeddings.
+  - `vector_db.py` initializes Qdrant collections, performs batch upserts, and executes similarity searches.
+  - `custom_types.py` provides Pydantic contracts for pipeline boundaries.
+  - `main.py` orchestrates durable execution for both ingestion (`rag_agent_pdf`) and Q&A (`rag_query_pdf_ai`).
+  - `streamli_app.py` provides interactive PDF uploads, background event dispatching, and run polling to render answers and source citations.
