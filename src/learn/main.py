@@ -54,7 +54,7 @@ async def rag_agent_pdf(ctx: inngest.Context):
 
 async def rag_query_pdf_ai(ctx: inngest.Context):
     def _search(question:str , top_k: int=5):
-        query_vec = embedd_text([question])[0]
+        query_vec = embedd_text([question], task_type="RETRIEVAL_QUERY")[0]
         store = QdrantStorage()
         found = store.search(query_vec,top_k)
 

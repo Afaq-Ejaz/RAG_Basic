@@ -4,10 +4,11 @@ from llama_index.readers.file import PDFReader
 from llama_index.core.node_parser import SentenceSplitter
 from pathlib import Path
 from dotenv import load_dotenv
+import os
 
 load_dotenv()
 
-client = genai.Client()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 EMBED_MODEL = "gemini-embedding-001"
 EMBED_DIM = 3072  # default output size for this model
 
@@ -22,12 +23,12 @@ def load_and_chunk_pdf(path:str):
 
     return chunks
 
-def embedd_text(text: list[str]) -> list[list[float]]:
+def embedd_text(text: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> list[list[float]]:
     response = client.models.embed_content(
         model=EMBED_MODEL,
         contents=text, #type: ignore[arg-type]
         config=EmbedContentConfig(
-            task_type="RETRIEVAL_DOCUMENT",
+            task_type=task_type,
             output_dimensionality=EMBED_DIM,
         ),
     )
