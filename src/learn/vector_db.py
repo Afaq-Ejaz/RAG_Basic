@@ -1,8 +1,9 @@
+from learn.config import QDRANT_PATH
 from qdrant_client import QdrantClient
 from qdrant_client.models import VectorParams , Distance  ,PointStruct
 
 class QdrantStorage:
-    def __init__(self , path:str = "./qdrant_storage" , collection="docs" , dim=3072):
+    def __init__(self , path:str = QDRANT_PATH , collection="docs" , dim=3072):
         self.client = QdrantClient(path=path)
         self.collection = collection
         if not self.client.collection_exists(self.collection):
